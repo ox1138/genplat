@@ -155,6 +155,64 @@ body,
   outline: 1px solid #39e07a;
 }
 
+.chat-input input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 12px;
+  background: #39e07a;
+  margin-left: 3px;
+  vertical-align: -1px;
+  animation: caret-blink 0.8s steps(2, end) infinite;
+}
+
+@keyframes caret-blink {
+  to {
+    opacity: 0;
+  }
+}
+
+.pop-flash {
+  position: absolute;
+  inset: 0;
+  background: white;
+  z-index: 50;
+  pointer-events: none;
+  animation: pop-flash 80ms ease-out forwards;
+}
+
+@keyframes pop-flash {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+
+.pop-scan {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    transparent 45%,
+    rgba(120, 255, 200, 0.55) 50%,
+    transparent 55%,
+    transparent 100%
+  );
+  background-size: 100% 200%;
+  animation: pop-scan 220ms linear forwards;
+  mix-blend-mode: screen;
+}
+
+@keyframes pop-scan {
+  from { background-position: 0% -100%; }
+  to   { background-position: 0% 100%; }
+}
+
 .theme-prompt {
   position: absolute;
   inset: 0;

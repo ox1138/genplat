@@ -21,6 +21,7 @@ export interface GameSchema {
     type: EnemyType;
     count: number;
     speed: number;
+    canJump?: boolean;
   };
   assets: {
     tilesetPrompt: string;
@@ -70,7 +71,7 @@ export const TEST_SCHEMA: GameSchema = {
     length: 5000,
     hazardType: "pit",
   },
-  enemies: { type: "patrol", count: 6, speed: 80 },
+  enemies: { type: "patrol", count: 6, speed: 80, canJump: false },
   assets: {
     tilesetPrompt: "stone temple ruins, mossy",
     spritePrompt: "wandering archaeologist with lantern",

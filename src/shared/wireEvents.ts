@@ -2,11 +2,17 @@ import type { GameSchema } from "./gameSchema";
 
 export type ThemeStatus = "idle" | "generating" | "ready" | "error";
 
+export interface WireConversationMessage {
+  role: "player" | "director";
+  content: string;
+}
+
 export type ServerEvent =
   | { type: "schema_status"; status: ThemeStatus; message?: string }
   | { type: "schema_ready"; schema: GameSchema }
   | { type: "schema_patch"; patch: Partial<GameSchema> }
   | { type: "director_message"; chunk: string; final?: boolean }
+  | { type: "conversation_replay"; messages: WireConversationMessage[] }
   | {
       type: "asset_ready";
       key: "tileset" | "player" | "enemy" | "background";

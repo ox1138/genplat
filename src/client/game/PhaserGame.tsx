@@ -6,6 +6,7 @@ import type { GameSchema } from "../../shared/gameSchema";
 interface Props {
   schema: GameSchema;
   onSchemaUpdated?: (s: GameSchema) => void;
+  onSceneReady?: (scene: PlayScene) => void;
 }
 
 export interface PhaserGameHandle {
@@ -13,9 +14,13 @@ export interface PhaserGameHandle {
 }
 
 export const PhaserGame = forwardRef<PhaserGameHandle, Props>(function PhaserGame(
-  { schema, onSchemaUpdated },
+  { schema, onSchemaUpdated, onSceneReady },
   ref,
 ) {
+  // Latest callback in a ref so we don't have to remount Phaser if the parent
+  // re-renders with a new function identity.
+  const onSceneReadyRef = useRef(onSceneReady);
+  onSceneReadyRef.current = onSceneReady;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const gameRef = useRef<Phaser.Game | null>(null);
 
@@ -52,9 +57,43 @@ export const PhaserGame = forwardRef<PhaserGameHandle, Props>(function PhaserGam
       scene: [PlayScene],
     });
     gameRef.current = game;
-    game.scene.start("PlayScene", { schema, onSchemaUpdated });
+    game.scene.start("PlayScene", {
+      schema,
+      onSchemaUpdated,
+      onReady: (scene: PlayScene) => onSceneReadyRef.current?.(scene),
+    });
+
+    // Phaser captures keys on `document`, so WASD/space typed into a text
+    // input would also drive the player. Toggle scene keyboard off whenever
+    // any input element holds focus, and back on when it's released.
+    const isTextInputFocused = () => {
+      const a = document.activeElement as HTMLElement | null;
+      if (!a) return false;
+      const tag = a.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || a.isContentEditable;
+    };
+    const syncKeyboardEnabled = () => {
+      const shouldEnable = !isTextInputFocused();
+      // Game-level KeyboardManager is what calls preventDefault() on captured
+      // keys (SPACE, arrows). Disabling it lets the keystroke fall through to
+      // the focused <input>. Scene-level plugin controls Key state updates.
+      const mgr = game.input?.keyboard;
+      if (mgr && mgr.enabled !== shouldEnable) {
+        mgr.enabled = shouldEnable;
+      }
+      const scene = game.scene.getScene("PlayScene") as PlayScene | undefined;
+      const kb = scene?.input?.keyboard;
+      if (kb && kb.enabled !== shouldEnable) {
+        kb.enabled = shouldEnable;
+        if (!shouldEnable) kb.resetKeys();
+      }
+    };
+    document.addEventListener("focusin", syncKeyboardEnabled);
+    document.addEventListener("focusout", syncKeyboardEnabled);
 
     return () => {
+      document.removeEventListener("focusin", syncKeyboardEnabled);
+      document.removeEventListener("focusout", syncKeyboardEnabled);
       game.destroy(true);
       gameRef.current = null;
     };

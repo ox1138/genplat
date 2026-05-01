@@ -12,6 +12,7 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
+    "@cf-wasm/photon": "^0.3.4",
     "hono": "^4.6.0",
     "phaser": "^3.80.1",
     "react": "^18.3.1",

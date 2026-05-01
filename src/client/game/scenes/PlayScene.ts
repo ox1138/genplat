@@ -10,9 +10,11 @@ const TILE = 64;
 interface EnemyState {
   sprite: Phaser.Physics.Arcade.Sprite;
   spec: EnemySpec;
+  label: Phaser.GameObjects.Text;
   patrolMin: number;
   patrolMax: number;
   dir: 1 | -1;
+  nextJumpAt: number;
 }
 
 export class PlayScene extends Phaser.Scene {
@@ -23,6 +25,9 @@ export class PlayScene extends Phaser.Scene {
   private platforms!: Phaser.Physics.Arcade.StaticGroup;
   private hazards!: Phaser.Physics.Arcade.StaticGroup;
   private goalSprite!: Phaser.Physics.Arcade.Sprite;
+  private goalLabel?: Phaser.GameObjects.Text;
+  private bgPlaceholder?: Phaser.GameObjects.TileSprite;
+  private bgImage?: Phaser.GameObjects.Image;
   private enemies: EnemyState[] = [];
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd!: Record<"W" | "A" | "D" | "SPACE", Phaser.Input.Keyboard.Key>;
@@ -30,20 +35,52 @@ export class PlayScene extends Phaser.Scene {
   private isDead = false;
   private hasWon = false;
   private onSchemaUpdated?: (s: GameSchema) => void;
+  private onReady?: (scene: PlayScene) => void;
+  private hasFiredReady = false;
+  // Latest texture keys applied by hot-swap. These survive scene.restart()
+  // (instance fields aren't reset by Phaser) and `create()` re-applies them
+  // after buildLevel rebuilds the sprites with placeholders.
+  private currentKeys: {
+    ground?: string;
+    hazard?: string;
+    goal?: string;
+    player?: string;
+    enemy?: string;
+    background?: string;
+  } = {};
 
   constructor() {
     super({ key: "PlayScene" });
   }
 
-  init(data: { schema?: GameSchema; onSchemaUpdated?: (s: GameSchema) => void }) {
+  private hasUsedSavedPos = false;
+  private lastPosSaveAt = 0;
+  private static readonly POS_KEY = "themegen-player-pos";
+
+  init(data: {
+    schema?: GameSchema;
+    onSchemaUpdated?: (s: GameSchema) => void;
+    onReady?: (scene: PlayScene) => void;
+  }) {
     this.schema = data.schema ?? TEST_SCHEMA;
     this.onSchemaUpdated = data.onSchemaUpdated;
+    if (data.onReady) this.onReady = data.onReady;
+    // scene.restart() reuses this instance, so reset transient state explicitly.
+    this.isDead = false;
+    this.hasWon = false;
+    this.enemies = [];
+    // GameObjects from the previous run were destroyed by Phaser. Most refs
+    // get reassigned in create()/buildLevel(), but bgImage is only ever set
+    // inside swapBackground — clear it so reapplyCurrentTextures recreates
+    // the image instead of poking a destroyed one.
+    this.bgImage = undefined;
+    this.bgPlaceholder = undefined;
   }
 
   create() {
     buildPlaceholderTextures(this);
 
-    this.add
+    this.bgPlaceholder = this.add
       .tileSprite(0, 0, this.schema.level.length + 2000, 1080, PLACEHOLDER_KEYS.gridBg)
       .setOrigin(0, 0)
       .setScrollFactor(0.3)
@@ -77,7 +114,26 @@ export class PlayScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(2000);
 
+    this.reapplyCurrentTextures();
     this.onSchemaUpdated?.(this.schema);
+    if (!this.hasFiredReady) {
+      this.hasFiredReady = true;
+      this.onReady?.(this);
+    }
+  }
+
+  private reapplyCurrentTextures() {
+    const k = this.currentKeys;
+    if (k.ground) {
+      this.swapTileset(
+        k.ground,
+        k.hazard ?? k.ground,
+        k.goal ?? k.hazard ?? k.ground,
+      );
+    }
+    if (k.player) this.swapPlayer(k.player);
+    if (k.enemy) this.swapEnemy(k.enemy);
+    if (k.background) this.swapBackground(k.background);
   }
 
   applySchema(next: GameSchema) {
@@ -91,21 +147,126 @@ export class PlayScene extends Phaser.Scene {
     this.onSchemaUpdated?.(next);
   }
 
+  private assertTexture(key: string, label: string): boolean {
+    const exists = this.textures.exists(key);
+    if (!exists) {
+      console.error(
+        `❌ [swap] ${label}: texture "${key}" NOT in cache — Phaser will render __MISSING. Likely the load failed (404, non-PNG response, or cross-origin block). Inspect Network tab for ${key.startsWith("background_") ? "/r2/.../bg.png" : `/r2/.../...png`}.`,
+      );
+      return false;
+    }
+    const tex = this.textures.get(key);
+    const src = tex?.source?.[0];
+    console.log(
+      `✓ [swap] ${label}: "${key}" present (${src?.width}x${src?.height}px)`,
+    );
+    return true;
+  }
+
+  /** Swap the texture used by every ground / hazard / goal sprite. */
+  swapTileset(groundKey: string, hazardKey: string, goalKey: string) {
+    const okGround = this.assertTexture(groundKey, "tileset/ground");
+    const okHazard = this.assertTexture(hazardKey, "tileset/hazard");
+    const okGoal = this.assertTexture(goalKey, "tileset/goal");
+    if (!okGround) return;
+    this.currentKeys.ground = groundKey;
+    this.currentKeys.hazard = okHazard ? hazardKey : groundKey;
+    if (okGoal) this.currentKeys.goal = goalKey;
+    let n = 0;
+    this.platforms.children.iterate((obj) => {
+      const sp = obj as Phaser.Physics.Arcade.Sprite;
+      if (sp && sp.texture) {
+        sp.setTexture(groundKey);
+        n++;
+      }
+      return true;
+    });
+    let h = 0;
+    this.hazards.children.iterate((obj) => {
+      const sp = obj as Phaser.Physics.Arcade.Sprite;
+      if (sp && sp.texture) {
+        sp.setTexture(okHazard ? hazardKey : groundKey);
+        h++;
+      }
+      return true;
+    });
+    if (this.goalSprite && okGoal) {
+      this.goalSprite.setTexture(goalKey);
+    }
+    console.log(
+      `[swap] tileset applied: ${n} platforms→${groundKey}, ${h} hazards→${hazardKey}, goal→${goalKey}`,
+    );
+    this.cameras.main.shake(150, 0.003);
+  }
+
+  swapPlayer(frameKey: string) {
+    if (!this.assertTexture(frameKey, "player")) return;
+    this.currentKeys.player = frameKey;
+    if (this.player) {
+      this.player.setTexture(frameKey);
+      console.log(`[swap] player applied: ${frameKey}`);
+    }
+  }
+
+  swapEnemy(frameKey: string) {
+    if (!this.assertTexture(frameKey, "enemy")) return;
+    this.currentKeys.enemy = frameKey;
+    for (const e of this.enemies) e.sprite.setTexture(frameKey);
+    console.log(`[swap] enemy applied: ${this.enemies.length} sprites → ${frameKey}`);
+  }
+
+  swapBackground(bgKey: string) {
+    if (!this.assertTexture(bgKey, "background")) return;
+    this.currentKeys.background = bgKey;
+    if (this.bgPlaceholder) {
+      this.bgPlaceholder.destroy();
+      this.bgPlaceholder = undefined;
+    }
+    const cam = this.cameras.main;
+    if (this.bgImage) {
+      this.bgImage.setTexture(bgKey);
+    } else {
+      this.bgImage = this.add
+        .image(cam.width / 2, cam.height / 2, bgKey)
+        .setScrollFactor(0)
+        .setDepth(-100);
+    }
+    this.bgImage.setDisplaySize(cam.width, cam.height);
+    console.log(
+      `[swap] background applied: key=${bgKey} viewport=${cam.width}x${cam.height} scrollFactor=0`,
+    );
+  }
+
   rebuildLevel(next: GameSchema) {
     this.schema = next;
     this.physics.world.gravity.y = next.physics.gravity;
     this.cameras.main.setBackgroundColor(next.assets.backgroundColor);
     this.platforms.clear(true, true);
     this.hazards.clear(true, true);
-    for (const e of this.enemies) e.sprite.destroy();
+    for (const e of this.enemies) {
+      e.label.destroy();
+      e.sprite.destroy();
+    }
     this.enemies = [];
+    this.goalLabel?.destroy();
+    this.goalLabel = undefined;
     this.goalSprite?.destroy();
     this.player?.destroy();
     this.playerLabel?.destroy();
+    this.bgImage?.destroy();
+    this.bgImage = undefined;
+    if (!this.bgPlaceholder) {
+      this.bgPlaceholder = this.add
+        .tileSprite(0, 0, next.level.length + 2000, 1080, PLACEHOLDER_KEYS.gridBg)
+        .setOrigin(0, 0)
+        .setScrollFactor(0.3)
+        .setDepth(-100);
+    }
     this.isDead = false;
     this.hasWon = false;
     this.buildLevel();
     this.cameras.main.startFollow(this.player, true, 0.1, 0.1);
+    this.reapplyCurrentTextures();
     this.onSchemaUpdated?.(next);
   }
 
@@ -145,7 +306,7 @@ export class PlayScene extends Phaser.Scene {
     this.goalSprite = this.physics.add
       .staticSprite(this.level.goalX, this.level.goalY - 24, PLACEHOLDER_KEYS.goal)
       .setOrigin(0.5, 0.5);
-    attachLabel(this, this.goalSprite, "goal");
+    this.goalLabel = attachLabel(this, this.goalSprite, "goal");
 
     for (const spec of this.level.enemies) {
       const sprite = this.physics.add.sprite(spec.x, spec.y, PLACEHOLDER_KEYS.enemy);
@@ -158,8 +319,21 @@ export class PlayScene extends Phaser.Scene {
       const patrolMax = platform.x + platform.width - 16;
       const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
       sprite.setVelocityX(dir * this.schema.enemies.speed);
-      attachLabel(this, sprite, `enemy_${this.enemies.length.toString().padStart(2, "0")}`, -42);
-      this.enemies.push({ sprite, spec, patrolMin, patrolMax, dir });
+      const label = attachLabel(
+        this,
+        sprite,
+        `enemy_${this.enemies.length.toString().padStart(2, "0")}`,
+        -42,
+      );
+      this.enemies.push({
+        sprite,
+        spec,
+        label,
+        patrolMin,
+        patrolMax,
+        dir,
+        nextJumpAt: 0,
+      });
     }
 
     this.player = this.physics.add.sprite(
@@ -172,6 +346,21 @@ export class PlayScene extends Phaser.Scene {
     this.player.setCollideWorldBounds(true);
     this.playerLabel = attachLabel(this, this.player, "player", -56);
 
+    // Restore saved position only on the FIRST create after game start
+    // (subsequent create() calls come from scene.restart() after death and
+    // should land at level spawn).
+    if (!this.hasUsedSavedPos) {
+      this.hasUsedSavedPos = true;
+      const saved = this.readSavedPos();
+      if (saved) {
+        const maxX = this.schema.level.length + 800;
+        if (saved.x > 96 && saved.x < maxX && saved.y > 0 && saved.y < 1000) {
+          this.player.setPosition(saved.x, saved.y);
+          this.cameras.main.centerOn(saved.x, saved.y);
+        }
+      }
+    }
+
     this.physics.add.collider(this.player, this.platforms);
     this.physics.add.overlap(this.player, this.hazards, () => this.kill("hazard"));
     this.physics.add.overlap(this.player, this.goalSprite, () => this.win());
@@ -180,6 +369,37 @@ export class PlayScene extends Phaser.Scene {
       this.enemies.map((e) => e.sprite),
       () => this.kill("enemy"),
     );
+  }
+
+  private readSavedPos(): { x: number; y: number } | null {
+    try {
+      const raw = sessionStorage.getItem(PlayScene.POS_KEY);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (typeof obj?.x === "number" && typeof obj?.y === "number") return obj;
+    } catch {
+      /* noop */
+    }
+    return null;
+  }
+
+  private savePos() {
+    try {
+      sessionStorage.setItem(
+        PlayScene.POS_KEY,
+        JSON.stringify({ x: Math.round(this.player.x), y: Math.round(this.player.y) }),
+      );
+    } catch {
+      /* noop */
+    }
+  }
+
+  private clearSavedPos() {
+    try {
+      sessionStorage.removeItem(PlayScene.POS_KEY);
+    } catch {
+      /* noop */
+    }
   }
 
   update() {
@@ -208,28 +428,76 @@ export class PlayScene extends Phaser.Scene {
       }
 
       if (this.player.y > 1020) this.kill("fall");
+
+      // Throttled position save (every ~750ms while alive)
+      if (this.time.now > this.lastPosSaveAt + 750) {
+        this.lastPosSaveAt = this.time.now;
+        this.savePos();
+      }
     }
 
-    // Enemy patrol
-    for (const e of this.enemies) {
+    // Enemies: patrol/chase/stationary + optional canJump
+    const enemyType = this.schema.enemies.type;
+    const enemySpeed = this.schema.enemies.speed;
+    const canJump = this.schema.enemies.canJump === true;
+    const now = this.time.now;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
       if (!e.sprite.active) continue;
-      if (this.schema.enemies.type === "stationary") {
-        e.sprite.setVelocityX(0);
+
+      // Falloff cleanup — if an enemy somehow ended up below the world (legacy
+      // state from a previous chase-without-edge-check bug), drop it.
+      if (e.sprite.y > 1100) {
+        e.label.destroy();
+        e.sprite.destroy();
+        this.enemies.splice(i, 1);
         continue;
       }
-      if (e.sprite.x <= e.patrolMin) {
-        e.dir = 1;
-      } else if (e.sprite.x >= e.patrolMax) {
-        e.dir = -1;
+
+      // Keep label glued to the sprite
+      e.label.setPosition(e.sprite.x, e.sprite.y - 42);
+
+      const onGround = e.sprite.body!.blocked.down || e.sprite.body!.touching.down;
+
+      if (enemyType === "stationary") {
+        e.sprite.setVelocityX(0);
+      } else if (enemyType === "chase") {
+        const dx = this.player.x - e.sprite.x;
+        let dir: number = Math.abs(dx) < 4 ? 0 : Math.sign(dx);
+        // Don't chase off the platform — clamp direction at the patrol bounds
+        if (dir < 0 && e.sprite.x <= e.patrolMin) dir = 0;
+        if (dir > 0 && e.sprite.x >= e.patrolMax) dir = 0;
+        e.sprite.setVelocityX(dir * enemySpeed);
+        if (dir !== 0) e.sprite.setFlipX(dir < 0);
+      } else {
+        // patrol
+        if (e.sprite.x <= e.patrolMin) e.dir = 1;
+        else if (e.sprite.x >= e.patrolMax) e.dir = -1;
+        e.sprite.setVelocityX(e.dir * enemySpeed);
+        e.sprite.setFlipX(e.dir < 0);
       }
-      e.sprite.setVelocityX(e.dir * this.schema.enemies.speed);
-      e.sprite.setFlipX(e.dir < 0);
+
+      // Hard position clamp — keeps jumps and momentum from carrying an enemy
+      // off its host platform. Acts like invisible side walls.
+      if (e.sprite.x < e.patrolMin) {
+        e.sprite.x = e.patrolMin;
+        if ((e.sprite.body!.velocity.x ?? 0) < 0) e.sprite.setVelocityX(0);
+      } else if (e.sprite.x > e.patrolMax) {
+        e.sprite.x = e.patrolMax;
+        if ((e.sprite.body!.velocity.x ?? 0) > 0) e.sprite.setVelocityX(0);
+      }
+
+      if (canJump && onGround && now >= e.nextJumpAt) {
+        e.sprite.setVelocityY(-360);
+        e.nextJumpAt = now + 1200 + Math.random() * 1500;
+      }
     }
   }
 
   private kill(reason: "enemy" | "hazard" | "fall") {
     if (this.isDead || this.hasWon) return;
     this.isDead = true;
+    this.clearSavedPos();
     this.statusText.setText(`DEAD (${reason}) — press R to retry`);
     this.player.setTint(0xff4040);
     this.player.setVelocity(0, 0);
@@ -240,6 +508,7 @@ export class PlayScene extends Phaser.Scene {
   private win() {
     if (this.hasWon || this.isDead) return;
     this.hasWon = true;
+    this.clearSavedPos();
     this.statusText.setText("GOAL REACHED — press R to play again");
     this.player.setTint(0x39e07a);
     this.input.keyboard!.once("keydown-R", () => this.scene.restart());

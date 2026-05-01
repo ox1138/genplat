@@ -21,6 +21,7 @@ export function clampSchema(s: ValidatedSchema): GameSchema {
       type: s.enemies.type,
       count: clamp(Math.round(s.enemies.count), 0, 30),
       speed: clamp(s.enemies.speed, 0, 300),
+      canJump: s.enemies.canJump ?? false,
     },
     assets: {
       tilesetPrompt: s.assets.tilesetPrompt,
@@ -58,6 +59,7 @@ export function clampPatch(p: ValidatedPatch): Partial<GameSchema> {
     if (p.enemies.count !== undefined)
       out.enemies.count = clamp(Math.round(p.enemies.count), 0, 30);
     if (p.enemies.speed !== undefined) out.enemies.speed = clamp(p.enemies.speed, 0, 300);
+    if (p.enemies.canJump !== undefined) out.enemies.canJump = p.enemies.canJump;
   }
   if (p.assets) out.assets = { ...p.assets } as GameSchema["assets"];
   if (p.narrative) out.narrative = { ...p.narrative } as GameSchema["narrative"];

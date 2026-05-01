@@ -86,6 +86,15 @@ export class DirectorWS {
 
 export function getOrCreateSessionId(): string {
   const KEY = "themegen-session";
+  // ?session=<id> in the URL takes priority — handy for "open this session and
+  // replay its cached assets without regenerating". Updates sessionStorage so
+  // subsequent reloads stay in that session.
+  const params = new URLSearchParams(window.location.search);
+  const fromUrl = params.get("session");
+  if (fromUrl) {
+    sessionStorage.setItem(KEY, fromUrl);
+    return fromUrl;
+  }
   let id = sessionStorage.getItem(KEY);
   if (!id) {
     id = crypto.randomUUID();

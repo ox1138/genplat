@@ -17,6 +17,7 @@ export const GameSchemaZ = z.object({
     type: z.enum(["patrol", "chase", "stationary"]),
     count: z.number(),
     speed: z.number(),
+    canJump: z.boolean().optional(),
   }),
   assets: z.object({
     tilesetPrompt: z.string().min(1),

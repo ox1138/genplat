@@ -20,6 +20,14 @@ export default defineConfig({
         target: "http://localhost:8787",
         changeOrigin: true,
       },
+      "/r2": {
+        target: "http://localhost:8787",
+        changeOrigin: true,
+      },
+      "/debug": {
+        target: "http://localhost:8787",
+        changeOrigin: true,
+      },
     },
   },
 });
