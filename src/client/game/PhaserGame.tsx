@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import Phaser from "phaser";
 import { PlayScene } from "./scenes/PlayScene";
 import type { GameSchema } from "../../shared/gameSchema";
@@ -8,9 +8,27 @@ interface Props {
   onSchemaUpdated?: (s: GameSchema) => void;
 }
 
-export function PhaserGame({ schema, onSchemaUpdated }: Props) {
+export interface PhaserGameHandle {
+  getPlayScene(): PlayScene | null;
+}
+
+export const PhaserGame = forwardRef<PhaserGameHandle, Props>(function PhaserGame(
+  { schema, onSchemaUpdated },
+  ref,
+) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const gameRef = useRef<Phaser.Game | null>(null);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getPlayScene() {
+        const scene = gameRef.current?.scene.getScene("PlayScene") as PlayScene | undefined;
+        return scene ?? null;
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     if (!containerRef.current || gameRef.current) return;
@@ -40,7 +58,10 @@ export function PhaserGame({ schema, onSchemaUpdated }: Props) {
       game.destroy(true);
       gameRef.current = null;
     };
-  }, [schema, onSchemaUpdated]);
+    // Phaser is mounted once with the initial schema; subsequent changes flow
+    // through PlayScene.applySchema / rebuildLevel via the handle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div
@@ -48,4 +69,4 @@ export function PhaserGame({ schema, onSchemaUpdated }: Props) {
       style={{ width: "100%", height: "100%", position: "relative", overflow: "hidden" }}
     />
   );
-}
+});

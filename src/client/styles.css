@@ -68,6 +68,29 @@ body,
   font-size: 11px;
 }
 
+.chat-header-btn {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid #2c2c2c;
+  color: #888;
+  font: inherit;
+  font-size: 10px;
+  padding: 4px 8px;
+  cursor: pointer;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.chat-header-btn:hover:not(:disabled) {
+  border-color: #39e07a;
+  color: #39e07a;
+}
+
+.chat-header-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .dot {
   width: 8px;
   height: 8px;
@@ -130,4 +153,120 @@ body,
 
 .chat-input input:focus {
   outline: 1px solid #39e07a;
+}
+
+.theme-prompt {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    repeating-linear-gradient(0deg, transparent 0 31px, #232323 31px 32px),
+    repeating-linear-gradient(90deg, transparent 0 31px, #232323 31px 32px),
+    #1e1e1e;
+}
+
+.theme-prompt-card {
+  width: min(640px, 92vw);
+  background: rgba(12, 12, 12, 0.92);
+  border: 1px solid #2c2c2c;
+  padding: 32px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 12px 60px rgba(0, 0, 0, 0.5);
+}
+
+.theme-prompt-eyebrow {
+  font-size: 10px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #39e07a;
+}
+
+.theme-prompt-title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 500;
+  color: #f0f0f0;
+}
+
+.theme-prompt-sub {
+  margin: 0 0 4px;
+  color: #888;
+  font-size: 13px;
+}
+
+.theme-prompt form {
+  display: flex;
+  gap: 8px;
+}
+
+.theme-prompt input[type="text"] {
+  flex: 1;
+  background: #0c0c0c;
+  border: 1px solid #2c2c2c;
+  color: #ddd;
+  padding: 12px 14px;
+  font: inherit;
+  font-size: 14px;
+}
+
+.theme-prompt input[type="text"]:focus {
+  outline: 1px solid #39e07a;
+}
+
+.theme-prompt button {
+  background: #39e07a;
+  color: #0c0c0c;
+  border: none;
+  padding: 0 18px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.theme-prompt button:disabled {
+  background: #2a4a35;
+  color: #5a7a65;
+  cursor: progress;
+}
+
+.theme-prompt-error {
+  padding: 8px 10px;
+  background: #2a1414;
+  border-left: 2px solid #c83232;
+  color: #f0a0a0;
+  font-size: 12px;
+}
+
+.theme-prompt-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #666;
+}
+
+.suggestion {
+  background: #1a1a1a !important;
+  color: #aaa !important;
+  border: 1px solid #2c2c2c !important;
+  padding: 5px 10px !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  font-weight: normal !important;
+  cursor: pointer;
+}
+
+.suggestion:hover:not(:disabled) {
+  border-color: #39e07a !important;
+  color: #ddd !important;
 }

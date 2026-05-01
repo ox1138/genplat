@@ -2,7 +2,7 @@ import type { GameSchema } from "../../shared/gameSchema";
 
 interface Props {
   schema: GameSchema;
-  themeStatus: "idle" | "generating" | "ready";
+  themeStatus: "idle" | "generating" | "ready" | "error";
 }
 
 export function HUD({ schema, themeStatus }: Props) {

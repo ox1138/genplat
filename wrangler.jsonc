@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "themegen-platformer",
+  "main": "src/server/index.ts",
+  "compatibility_date": "2025-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // AI binding runs against the remote service (no local emulation), so we mark
+  // `remote: true`. The rest of the worker (DO + SQLite + R2) runs locally.
+  "ai": { "binding": "AI", "remote": true },
+
+  "durable_objects": {
+    "bindings": [
+      { "name": "DIRECTOR", "class_name": "DirectorAgent" }
+    ]
+  },
+
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["DirectorAgent"] }
+  ],
+
+  "r2_buckets": [
+    { "binding": "R2", "bucket_name": "themegen-assets" }
+  ],
+
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+
+  "dev": {
+    "port": 8787
+  },
+
+  "observability": {
+    "enabled": true
+  }
+
+  // Secrets (set with `wrangler secret put`):
+  //   OPENAI_API_KEY  — required Day 4 for gpt-image-2
+}

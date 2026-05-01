@@ -12,10 +12,14 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/ws": {
-        target: "ws://localhost:8787",
+        target: "http://localhost:8787",
         ws: true,
+        changeOrigin: true,
       },
-      "/api": "http://localhost:8787",
+      "/api": {
+        target: "http://localhost:8787",
+        changeOrigin: true,
+      },
     },
   },
 });
