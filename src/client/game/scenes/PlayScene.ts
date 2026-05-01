@@ -44,8 +44,12 @@ export class PlayScene extends Phaser.Scene {
     ground?: string;
     hazard?: string;
     goal?: string;
-    player?: string;
-    enemy?: string;
+    // Player/enemy track all sliced frames + the version stamp so a
+    // scene.restart() (or browser refresh) can rebuild the animations.
+    playerFrames?: string[];
+    playerVersion?: number;
+    enemyFrames?: string[];
+    enemyVersion?: number;
     background?: string;
   } = {};
 
@@ -131,9 +135,30 @@ export class PlayScene extends Phaser.Scene {
         k.goal ?? k.hazard ?? k.ground,
       );
     }
-    if (k.player) this.swapPlayer(k.player);
-    if (k.enemy) this.swapEnemy(k.enemy);
+    if (k.playerFrames && k.playerVersion !== undefined) {
+      this.swapPlayer(k.playerFrames, k.playerVersion);
+    }
+    if (k.enemyFrames && k.enemyVersion !== undefined) {
+      this.swapEnemy(k.enemyFrames, k.enemyVersion);
+    }
     if (k.background) this.swapBackground(k.background);
+  }
+
+  private playerAnim(name: "idle" | "walk" | "jump" | "fall", v: number) {
+    return `player_v${v}_${name}`;
+  }
+
+  private enemyAnim(name: "idle" | "move", v: number) {
+    return `enemy_v${v}_${name}`;
+  }
+
+  private setAnimIfChanged(
+    sprite: Phaser.Physics.Arcade.Sprite,
+    animKey: string,
+  ) {
+    if (!this.anims.exists(animKey)) return;
+    if (sprite.anims.currentAnim?.key === animKey) return;
+    sprite.play(animKey);
   }
 
   applySchema(next: GameSchema) {
@@ -199,20 +224,83 @@ export class PlayScene extends Phaser.Scene {
     this.cameras.main.shake(150, 0.003);
   }
 
-  swapPlayer(frameKey: string) {
-    if (!this.assertTexture(frameKey, "player")) return;
-    this.currentKeys.player = frameKey;
+  swapPlayer(frames: string[], version: number) {
+    if (frames.length === 0 || !this.assertTexture(frames[0], "player")) return;
+    this.currentKeys.playerFrames = frames;
+    this.currentKeys.playerVersion = version;
+
+    // Frame layout from prompts.ts: [idle, walk1, walk2, walk3, jump, fall].
+    const idle = this.playerAnim("idle", version);
+    const walk = this.playerAnim("walk", version);
+    const jump = this.playerAnim("jump", version);
+    const fall = this.playerAnim("fall", version);
+
+    if (!this.anims.exists(idle)) {
+      this.anims.create({
+        key: idle,
+        frames: [{ key: frames[0] }],
+        frameRate: 1,
+        repeat: -1,
+      });
+    }
+    if (!this.anims.exists(walk) && frames.length >= 4) {
+      this.anims.create({
+        key: walk,
+        frames: [
+          { key: frames[1] },
+          { key: frames[2] },
+          { key: frames[3] },
+          { key: frames[2] },
+        ],
+        frameRate: 10,
+        repeat: -1,
+      });
+    }
+    if (!this.anims.exists(jump) && frames.length >= 5) {
+      this.anims.create({ key: jump, frames: [{ key: frames[4] }], frameRate: 1 });
+    }
+    if (!this.anims.exists(fall) && frames.length >= 6) {
+      this.anims.create({ key: fall, frames: [{ key: frames[5] }], frameRate: 1 });
+    }
+
     if (this.player) {
-      this.player.setTexture(frameKey);
-      console.log(`[swap] player applied: ${frameKey}`);
+      this.setAnimIfChanged(this.player, idle);
+      console.log(
+        `[swap] player applied: v${version}, ${frames.length} frames, anims=${[idle, walk, jump, fall].filter((k) => this.anims.exists(k)).length}`,
+      );
     }
   }
 
-  swapEnemy(frameKey: string) {
-    if (!this.assertTexture(frameKey, "enemy")) return;
-    this.currentKeys.enemy = frameKey;
-    for (const e of this.enemies) e.sprite.setTexture(frameKey);
-    console.log(`[swap] enemy applied: ${this.enemies.length} sprites → ${frameKey}`);
+  swapEnemy(frames: string[], version: number) {
+    if (frames.length === 0 || !this.assertTexture(frames[0], "enemy")) return;
+    this.currentKeys.enemyFrames = frames;
+    this.currentKeys.enemyVersion = version;
+
+    // Frame layout: [idle, move1, move2, hit].
+    const idle = this.enemyAnim("idle", version);
+    const move = this.enemyAnim("move", version);
+
+    if (!this.anims.exists(idle)) {
+      this.anims.create({
+        key: idle,
+        frames: [{ key: frames[0] }],
+        frameRate: 1,
+        repeat: -1,
+      });
+    }
+    if (!this.anims.exists(move) && frames.length >= 3) {
+      this.anims.create({
+        key: move,
+        frames: [{ key: frames[1] }, { key: frames[2] }],
+        frameRate: 6,
+        repeat: -1,
+      });
+    }
+
+    for (const e of this.enemies) this.setAnimIfChanged(e.sprite, move);
+    console.log(
+      `[swap] enemy applied: v${version}, ${frames.length} frames → ${this.enemies.length} sprites`,
+    );
   }
 
   swapBackground(bgKey: string) {
@@ -427,6 +515,24 @@ export class PlayScene extends Phaser.Scene {
         this.player.setVelocityY(-this.schema.physics.jumpForce);
       }
 
+      const pv = this.currentKeys.playerVersion;
+      if (pv !== undefined) {
+        const vx = this.player.body!.velocity.x;
+        const vy = this.player.body!.velocity.y;
+        let anim: string;
+        if (!onGround) {
+          anim = vy < 0 ? this.playerAnim("jump", pv) : this.playerAnim("fall", pv);
+        } else if (Math.abs(vx) > 5) {
+          anim = this.playerAnim("walk", pv);
+        } else {
+          anim = this.playerAnim("idle", pv);
+        }
+        // Fall back to idle if a specific anim wasn't generated (e.g. only
+        // frame_0 sliced cleanly).
+        if (!this.anims.exists(anim)) anim = this.playerAnim("idle", pv);
+        this.setAnimIfChanged(this.player, anim);
+      }
+
       if (this.player.y > 1020) this.kill("fall");
 
       // Throttled position save (every ~750ms while alive)
@@ -490,6 +596,14 @@ export class PlayScene extends Phaser.Scene {
       if (canJump && onGround && now >= e.nextJumpAt) {
         e.sprite.setVelocityY(-360);
         e.nextJumpAt = now + 1200 + Math.random() * 1500;
+      }
+
+      const ev = this.currentKeys.enemyVersion;
+      if (ev !== undefined) {
+        const moving = Math.abs(e.sprite.body!.velocity.x) > 5;
+        let anim = moving ? this.enemyAnim("move", ev) : this.enemyAnim("idle", ev);
+        if (!this.anims.exists(anim)) anim = this.enemyAnim("idle", ev);
+        this.setAnimIfChanged(e.sprite, anim);
       }
     }
   }

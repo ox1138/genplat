@@ -33,27 +33,21 @@ export function App() {
 
   const pushMsg = (msg: Msg) => setTranscript((t) => [...t, msg]);
 
+  // Throws on failure so the caller can decide whether to re-queue. The "scene
+  // shutdown" rejection during StrictMode double-mount is the case we care
+  // about — the leftover pendingAssets entry lets the next scene retry.
   const applyAssetReady = useCallback(
     async (scene: PlayScene, payload: AssetReadyPayload) => {
       const debugLink = `/debug/${sessionId}`;
-      try {
-        const keys = await loadAssetTextures(scene, payload);
-        swapTextures(scene, payload, keys);
-        pendingRegen.current.delete(payload.kind);
-        pushMsg({
-          from: "system",
-          text: `${payload.kind} live (v${payload.version}) — ${payload.urls.length} files · debug: ${debugLink}`,
-        });
-        if (pendingRegen.current.size === 0) {
-          setPopTrigger((n) => n + 1);
-        }
-      } catch (err) {
-        console.warn("asset load failed:", err);
-        pendingRegen.current.delete(payload.kind);
-        pushMsg({
-          from: "system",
-          text: `${payload.kind} load failed: ${(err as Error).message ?? err}`,
-        });
+      const keys = await loadAssetTextures(scene, payload);
+      swapTextures(scene, payload, keys);
+      pendingRegen.current.delete(payload.kind);
+      pushMsg({
+        from: "system",
+        text: `${payload.kind} live (v${payload.version}) — ${payload.urls.length} files · debug: ${debugLink}`,
+      });
+      if (pendingRegen.current.size === 0) {
+        setPopTrigger((n) => n + 1);
       }
     },
     [sessionId],
@@ -62,17 +56,32 @@ export function App() {
   const handleSceneReady = useCallback(
     async (scene: PlayScene) => {
       if (pendingAssets.current.size === 0) return;
-      const drained = Array.from(pendingAssets.current.values());
-      pendingAssets.current.clear();
+      const initial = pendingAssets.current.size;
       pushMsg({
         from: "system",
-        text: `scene ready — applying ${drained.length} queued asset${drained.length === 1 ? "" : "s"}`,
+        text: `scene ready — applying ${initial} queued asset${initial === 1 ? "" : "s"}`,
       });
-      // Phaser's LoaderPlugin is per-scene and not safe to drive in parallel:
-      // four overlapping start() calls in the same tick race the COMPLETE
-      // event and our once-listeners miss it. Serialize.
-      for (const payload of drained) {
-        await applyAssetReady(scene, payload);
+      // Phaser's LoaderPlugin is per-scene and not safe to drive in parallel
+      // (overlapping start() calls race the COMPLETE event), so serialize.
+      // Iterate by snapshot of keys; only delete on successful apply so a
+      // mid-flight scene shutdown leaves the work for the next scene to pick up.
+      for (const kind of Array.from(pendingAssets.current.keys()) as AssetKind[]) {
+        const payload = pendingAssets.current.get(kind);
+        if (!payload) continue;
+        try {
+          await applyAssetReady(scene, payload);
+          pendingAssets.current.delete(kind);
+        } catch (err) {
+          const msg = (err as Error).message ?? String(err);
+          console.warn(`asset ${kind} apply failed:`, err);
+          pushMsg({
+            from: "system",
+            text: `${kind} load failed: ${msg}${msg.includes("shutdown") ? " — will retry on next scene" : ""}`,
+          });
+          // If this scene shut down mid-load, the rest will fail the same
+          // way; bail and let the next handleSceneReady drain.
+          if (msg.includes("shutdown")) return;
+        }
       }
     },
     [applyAssetReady],
@@ -164,7 +173,17 @@ export function App() {
             });
             break;
           }
-          applyAssetReady(scene, payload);
+          applyAssetReady(scene, payload).catch((err) => {
+            const msg = (err as Error).message ?? String(err);
+            console.warn(`asset ${payload.kind} apply failed:`, err);
+            // Re-queue so the next scene-ready (e.g. after StrictMode remount
+            // or a scene.restart) can retry.
+            pendingAssets.current.set(payload.kind, payload);
+            pushMsg({
+              from: "system",
+              text: `${payload.kind} load failed: ${msg} — re-queued`,
+            });
+          });
           break;
         }
       }

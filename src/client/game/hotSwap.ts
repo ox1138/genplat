@@ -49,8 +49,19 @@ export function loadAssetTextures(
       return;
     }
     const errored: string[] = [];
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = () => {
+      try {
+        scene.load.off(Phaser.Loader.Events.COMPLETE, onComplete);
+        scene.load.off(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+        scene.events.off(Phaser.Scenes.Events.SHUTDOWN, onShutdown);
+      } catch {
+        /* scene may already be torn down */
+      }
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    };
     const onComplete = () => {
-      scene.load.off(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+      cleanup();
       const hits = keys.filter((k) => scene.textures.exists(k)).length;
       console.log(
         `[load] ${payload.kind} v${payload.version}: complete — ${hits}/${keys.length} in cache, ${errored.length} errored`,
@@ -64,12 +75,21 @@ export function loadAssetTextures(
       errored.push(`${file.key} (${file.src})`);
       console.warn(`❌ [load] file error: ${file.key} ← ${file.src}`);
     };
+    // React StrictMode double-mounts the PhaserGame component in dev, which
+    // destroys the first scene mid-flight — its load events never reach us.
+    // SHUTDOWN fires synchronously during destroy, so reject early and let
+    // the caller re-queue the payload for the next scene.
+    const onShutdown = () => {
+      cleanup();
+      console.warn(`[load] ${payload.kind} v${payload.version}: scene shutdown — aborting`);
+      reject(new Error("scene shutdown during load"));
+    };
     scene.load.once(Phaser.Loader.Events.COMPLETE, onComplete);
     scene.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+    scene.events.once(Phaser.Scenes.Events.SHUTDOWN, onShutdown);
     scene.load.start();
-    setTimeout(() => {
-      scene.load.off(Phaser.Loader.Events.COMPLETE, onComplete);
-      scene.load.off(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+    timeoutId = setTimeout(() => {
+      cleanup();
       reject(new Error("texture load timeout"));
     }, 20_000);
   });
@@ -94,9 +114,9 @@ export function swapTextures(
       const goalKey = loadedKeys[15] ?? hazardKey; // row 3 col 3 — goal
       scene.swapTileset(groundKey, hazardKey, goalKey);
     } else if (payload.kind === "player") {
-      scene.swapPlayer(loadedKeys[0]);
+      scene.swapPlayer(loadedKeys, payload.version);
     } else if (payload.kind === "enemy") {
-      scene.swapEnemy(loadedKeys[0]);
+      scene.swapEnemy(loadedKeys, payload.version);
     } else if (payload.kind === "background") {
       scene.swapBackground(loadedKeys[0]);
     }
