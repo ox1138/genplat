@@ -80,3 +80,110 @@ export function loadFromBytes(bytes: Uint8Array): PhotonImage {
 export function encodePng(image: PhotonImage): Uint8Array {
   return image.get_bytes();
 }
+
+export interface TileColliderRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Mean color (per-channel) of a horizontal scanline.
+ */
+function rowMeanColor(
+  px: Uint8Array,
+  w: number,
+  y: number,
+): { r: number; g: number; b: number } {
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    r += px[i];
+    g += px[i + 1];
+    b += px[i + 2];
+  }
+  return { r: r / w, g: g / w, b: b / w };
+}
+
+/**
+ * Find the y-coordinate where the ground "surface" begins by walking down from
+ * the top edge: the first row whose mean color is materially different from
+ * the topmost row is the surface. Clamped to [0, h/2] so a degenerate detect
+ * (e.g. textured sky) can't push the body into the bottom half.
+ */
+export function detectGroundSurfaceY(image: PhotonImage): number {
+  const w = image.get_width();
+  const h = image.get_height();
+  const px = image.get_raw_pixels();
+  const sky = rowMeanColor(px, w, 0);
+  const THRESHOLD = 28;
+  for (let y = 1; y < h; y++) {
+    const c = rowMeanColor(px, w, y);
+    const delta = Math.max(
+      Math.abs(c.r - sky.r),
+      Math.abs(c.g - sky.g),
+      Math.abs(c.b - sky.b),
+    );
+    if (delta > THRESHOLD) return Math.min(y, Math.floor(h / 2));
+  }
+  return 0;
+}
+
+/**
+ * Bounding box of pixels that differ from the dominant edge color by more
+ * than THRESHOLD. Used for hazards / goal where the foreground hazard sits
+ * on a sky/dark background. Returns null if nothing visibly differs (whole
+ * tile is uniform).
+ */
+export function detectContentBbox(image: PhotonImage): TileColliderRect | null {
+  const w = image.get_width();
+  const h = image.get_height();
+  const px = image.get_raw_pixels();
+  // Sample the four corners and use median per-channel as background baseline.
+  const samples = [
+    [0, 0],
+    [w - 1, 0],
+    [0, h - 1],
+    [w - 1, h - 1],
+  ];
+  const rs: number[] = [];
+  const gs: number[] = [];
+  const bs: number[] = [];
+  for (const [sx, sy] of samples) {
+    const i = (sy * w + sx) * 4;
+    rs.push(px[i]);
+    gs.push(px[i + 1]);
+    bs.push(px[i + 2]);
+  }
+  const median = (a: number[]) => a.sort((x, y) => x - y)[Math.floor(a.length / 2)];
+  const bgR = median(rs);
+  const bgG = median(gs);
+  const bgB = median(bs);
+  const THRESHOLD = 40;
+
+  let minX = w;
+  let minY = h;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const d = Math.max(
+        Math.abs(px[i] - bgR),
+        Math.abs(px[i + 1] - bgG),
+        Math.abs(px[i + 2] - bgB),
+      );
+      if (d > THRESHOLD) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0) return null;
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}

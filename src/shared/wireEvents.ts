@@ -7,6 +7,17 @@ export interface WireConversationMessage {
   content: string;
 }
 
+/**
+ * Per-tile collision rect in tile-pixel coordinates (0–63 inside a 64×64 cell).
+ * Only emitted for tileset assets; sprites/backgrounds use schema-level colliders.
+ */
+export interface TileCollider {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export type ServerEvent =
   | { type: "schema_status"; status: ThemeStatus; message?: string }
   | { type: "schema_ready"; schema: GameSchema }
@@ -18,6 +29,9 @@ export type ServerEvent =
       key: "tileset" | "player" | "enemy" | "background";
       version: number;
       urls: string[];
+      // Parallel to `urls` for tilesets; null where analysis was skipped or
+      // produced a degenerate result. Absent for non-tileset kinds.
+      colliders?: (TileCollider | null)[];
     }
   | {
       type: "regen_started";

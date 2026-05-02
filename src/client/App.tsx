@@ -156,6 +156,7 @@ export function App() {
             kind: event.key,
             version: event.version,
             urls: event.urls,
+            colliders: event.colliders,
           };
           const debugLink = `/debug/${sessionId}`;
           console.log(`[asset_ready] ${event.key} v${event.version}`, {

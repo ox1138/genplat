@@ -1,8 +1,15 @@
 import type { GameSchema, AssetKind } from "../../shared/gameSchema";
+import type { TileCollider } from "../../shared/wireEvents";
 import type { Env } from "../env";
 import { buildImageSpecs } from "./prompts";
 import { generateImage, OpenAIError } from "./openai";
-import { encodePng, loadFromBytes, sliceAndResize } from "./photon";
+import {
+  detectContentBbox,
+  detectGroundSurfaceY,
+  encodePng,
+  loadFromBytes,
+  sliceAndResize,
+} from "./photon";
 
 // Canonical output dimensions per asset kind (matches Phaser physics calibration).
 // Tiles intentionally skip flood-fill: the AI fills every cell with content,
@@ -21,6 +28,8 @@ export interface AssetUploadResult {
   kind: AssetKind;
   version: number;
   urls: string[]; // public-facing /r2/... URLs the client can fetch
+  // Per-tile colliders, parallel to `urls`. Only populated for `tileset`.
+  colliders?: (TileCollider | null)[];
 }
 
 export async function generateAndUploadAssets(args: {
@@ -105,7 +114,28 @@ async function processAndUpload(args: {
   }
 
   const urls: string[] = [];
+  const colliders: (TileCollider | null)[] = [];
   for (let i = 0; i < pieces.length; i++) {
+    // Run pixel analysis for tileset rows we actually use before the image is
+    // encoded/freed. Rows: 0 = ground, 1 = wall, 2 = decoration, 3 = hazard/goal.
+    if (kind === "tileset") {
+      const row = Math.floor(i / cols);
+      try {
+        if (row === 0) {
+          const sy = detectGroundSurfaceY(pieces[i]);
+          colliders.push({ x: 0, y: sy, w: dims.w, h: dims.h - sy });
+        } else if (row === 3) {
+          const bbox = detectContentBbox(pieces[i]);
+          colliders.push(bbox);
+        } else {
+          colliders.push(null);
+        }
+      } catch (err) {
+        console.warn(`[pipeline] tile ${i} collider analysis failed:`, err);
+        colliders.push(null);
+      }
+    }
+
     const png = encodePng(pieces[i]);
     pieces[i].free?.();
     let key: string;
@@ -120,5 +150,17 @@ async function processAndUpload(args: {
     urls.push(`/r2/${key}`);
   }
 
+  if (kind === "tileset") {
+    console.log(
+      `[pipeline] tileset colliders: ground[0..3]=${colliders
+        .slice(0, 4)
+        .map((c) => (c ? `y=${c.y},h=${c.h}` : "null"))
+        .join(",")}; hazards[12..15]=${colliders
+        .slice(12, 16)
+        .map((c) => (c ? `${c.x},${c.y},${c.w}x${c.h}` : "null"))
+        .join(",")}`,
+    );
+    return { kind, version, urls, colliders };
+  }
   return { kind, version, urls };
 }

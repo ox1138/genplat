@@ -1,9 +1,16 @@
 import Phaser from "phaser";
 import type { GameSchema } from "../../../shared/gameSchema";
 import { TEST_SCHEMA } from "../../../shared/gameSchema";
+import type { TileCollider } from "../../../shared/wireEvents";
 import { generateLevel, type GeneratedLevel, type EnemySpec } from "../levelGenerator";
 import { PLAYER_COLLISION, ENEMY_COLLISION } from "../collision";
 import { PLACEHOLDER_KEYS, attachLabel, buildPlaceholderTextures } from "../placeholders";
+
+export interface TilesetColliders {
+  ground: TileCollider | null;
+  hazard: TileCollider | null;
+  goal: TileCollider | null;
+}
 
 const TILE = 64;
 
@@ -44,6 +51,7 @@ export class PlayScene extends Phaser.Scene {
     ground?: string;
     hazard?: string;
     goal?: string;
+    tilesetColliders?: TilesetColliders;
     // Player/enemy track all sliced frames + the version stamp so a
     // scene.restart() (or browser refresh) can rebuild the animations.
     playerFrames?: string[];
@@ -133,6 +141,7 @@ export class PlayScene extends Phaser.Scene {
         k.ground,
         k.hazard ?? k.ground,
         k.goal ?? k.hazard ?? k.ground,
+        k.tilesetColliders,
       );
     }
     if (k.playerFrames && k.playerVersion !== undefined) {
@@ -189,7 +198,12 @@ export class PlayScene extends Phaser.Scene {
   }
 
   /** Swap the texture used by every ground / hazard / goal sprite. */
-  swapTileset(groundKey: string, hazardKey: string, goalKey: string) {
+  swapTileset(
+    groundKey: string,
+    hazardKey: string,
+    goalKey: string,
+    colliders?: TilesetColliders,
+  ) {
     const okGround = this.assertTexture(groundKey, "tileset/ground");
     const okHazard = this.assertTexture(hazardKey, "tileset/hazard");
     const okGoal = this.assertTexture(goalKey, "tileset/goal");
@@ -197,11 +211,14 @@ export class PlayScene extends Phaser.Scene {
     this.currentKeys.ground = groundKey;
     this.currentKeys.hazard = okHazard ? hazardKey : groundKey;
     if (okGoal) this.currentKeys.goal = goalKey;
+    if (colliders) this.currentKeys.tilesetColliders = colliders;
+
     let n = 0;
     this.platforms.children.iterate((obj) => {
       const sp = obj as Phaser.Physics.Arcade.Sprite;
       if (sp && sp.texture) {
         sp.setTexture(groundKey);
+        if (colliders?.ground) applyStaticBody(sp, colliders.ground);
         n++;
       }
       return true;
@@ -211,15 +228,20 @@ export class PlayScene extends Phaser.Scene {
       const sp = obj as Phaser.Physics.Arcade.Sprite;
       if (sp && sp.texture) {
         sp.setTexture(okHazard ? hazardKey : groundKey);
+        if (colliders?.hazard) applyStaticBody(sp, colliders.hazard);
         h++;
       }
       return true;
     });
     if (this.goalSprite && okGoal) {
       this.goalSprite.setTexture(goalKey);
+      if (colliders?.goal) applyStaticBody(this.goalSprite, colliders.goal);
     }
     console.log(
-      `[swap] tileset applied: ${n} platforms→${groundKey}, ${h} hazards→${hazardKey}, goal→${goalKey}`,
+      `[swap] tileset applied: ${n} platforms→${groundKey}, ${h} hazards→${hazardKey}, goal→${goalKey}` +
+        (colliders
+          ? ` · colliders ground=${colliders.ground ? `${colliders.ground.w}x${colliders.ground.h}@${colliders.ground.x},${colliders.ground.y}` : "—"}, hazard=${colliders.hazard ? `${colliders.hazard.w}x${colliders.hazard.h}@${colliders.hazard.x},${colliders.hazard.y}` : "—"}, goal=${colliders.goal ? `${colliders.goal.w}x${colliders.goal.h}@${colliders.goal.x},${colliders.goal.y}` : "—"}`
+          : " · colliders=default"),
     );
     this.cameras.main.shake(150, 0.003);
   }
@@ -626,5 +648,22 @@ export class PlayScene extends Phaser.Scene {
     this.statusText.setText("GOAL REACHED — press R to play again");
     this.player.setTint(0x39e07a);
     this.input.keyboard!.once("keydown-R", () => this.scene.restart());
+  }
+}
+
+/**
+ * Apply a pixel-coordinate collider rect to a static-bodied sprite. Phaser's
+ * StaticBody uses absolute world coordinates for its size+position, so after
+ * setSize/setOffset we need refreshBody() to recompute the cached AABB —
+ * otherwise the visual texture moves but the collision body stays where the
+ * default 64×64 was.
+ */
+function applyStaticBody(sprite: Phaser.Physics.Arcade.Sprite, c: TileCollider) {
+  const body = sprite.body as Phaser.Physics.Arcade.StaticBody | null;
+  if (!body) return;
+  body.setSize(c.w, c.h);
+  body.setOffset(c.x, c.y);
+  if (typeof (body as { updateFromGameObject?: () => void }).updateFromGameObject === "function") {
+    (body as { updateFromGameObject: () => void }).updateFromGameObject();
   }
 }

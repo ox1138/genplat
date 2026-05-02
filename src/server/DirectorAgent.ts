@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { GameSchema, AssetKind } from "../shared/gameSchema";
-import type { ServerEvent, ClientMessage } from "../shared/wireEvents";
+import type { ServerEvent, ClientMessage, TileCollider } from "../shared/wireEvents";
 import { generateSchemaFromTheme } from "./llm/schemaGen";
 import { runDirectorTurn, type ConversationMessage } from "./llm/directorChat";
 import { mergePatch } from "./schemaMerge";
@@ -25,7 +25,10 @@ export class DirectorAgent extends DurableObject<Env> {
   private chatInFlight = false;
   private regenInFlight = false;
   private assetVersion = 0;
-  private latestAssets: Map<AssetKind, { version: number; urls: string[] }> = new Map();
+  private latestAssets: Map<
+    AssetKind,
+    { version: number; urls: string[]; colliders?: (TileCollider | null)[] }
+  > = new Map();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -68,7 +71,10 @@ export class DirectorAgent extends DurableObject<Env> {
         try {
           const parsed = JSON.parse(row.asset_state) as {
             version?: number;
-            assets?: Record<string, { version: number; urls: string[] }>;
+            assets?: Record<
+              string,
+              { version: number; urls: string[]; colliders?: (TileCollider | null)[] }
+            >;
           };
           this.assetVersion = parsed.version ?? 0;
           if (parsed.assets) {
@@ -174,6 +180,7 @@ export class DirectorAgent extends DurableObject<Env> {
         key: kind,
         version: info.version,
         urls: info.urls,
+        colliders: info.colliders,
       });
     }
   }
@@ -329,13 +336,18 @@ export class DirectorAgent extends DurableObject<Env> {
         kinds,
         env: this.env,
         onAssetReady: (r) => {
-          this.latestAssets.set(r.kind, { version: r.version, urls: r.urls });
+          this.latestAssets.set(r.kind, {
+            version: r.version,
+            urls: r.urls,
+            colliders: r.colliders,
+          });
           this.persistAssetState();
           this.broadcast({
             type: "asset_ready",
             key: r.kind,
             version: r.version,
             urls: r.urls,
+            colliders: r.colliders,
           });
         },
       });

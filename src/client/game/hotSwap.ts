@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import type { AssetKind } from "../../shared/gameSchema";
+import type { TileCollider } from "../../shared/wireEvents";
 import type { PlayScene } from "./scenes/PlayScene";
 import { PLACEHOLDER_KEYS } from "./placeholders";
 
@@ -7,6 +8,7 @@ export interface AssetReadyPayload {
   kind: AssetKind;
   version: number;
   urls: string[];
+  colliders?: (TileCollider | null)[];
 }
 
 /**
@@ -112,7 +114,14 @@ export function swapTextures(
       const groundKey = loadedKeys[1] ?? loadedKeys[0];
       const hazardKey = loadedKeys[12] ?? groundKey; // row 3 col 0 — first hazard tile
       const goalKey = loadedKeys[15] ?? hazardKey; // row 3 col 3 — goal
-      scene.swapTileset(groundKey, hazardKey, goalKey);
+      const groundCollider = payload.colliders?.[1] ?? payload.colliders?.[0] ?? null;
+      const hazardCollider = payload.colliders?.[12] ?? null;
+      const goalCollider = payload.colliders?.[15] ?? null;
+      scene.swapTileset(groundKey, hazardKey, goalKey, {
+        ground: groundCollider,
+        hazard: hazardCollider,
+        goal: goalCollider,
+      });
     } else if (payload.kind === "player") {
       scene.swapPlayer(loadedKeys, payload.version);
     } else if (payload.kind === "enemy") {
